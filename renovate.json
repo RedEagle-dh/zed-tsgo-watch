@@ -1,0 +1,57 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Shared maintenance standard, identical in every repository. See .github/MAINTENANCE.md and change all repositories together.",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigestsToSemver"],
+  "timezone": "Europe/Berlin",
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "platformAutomerge": false,
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "automerge": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": true
+  },
+  "packageRules": [
+    {
+      "description": "Automerge minor, patch, pin and digest updates from 1.0 on once every check is green. Majors stay separate PRs without automerge.",
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
+      "matchCurrentVersion": "!/^0/",
+      "automerge": true
+    },
+    {
+      "description": "One PR for Bun everywhere: packageManager, Dockerfiles, workflows, versions.json and its types.",
+      "matchDepNames": ["bun", "@types/bun"],
+      "groupName": "bun"
+    },
+    {
+      "description": "Bun images are updated through the custom manager below, together with the other Bun pins.",
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["oven/bun"],
+      "enabled": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Bun versions outside package.json#packageManager.",
+      "managerFilePatterns": [
+        "/(^|/)Dockerfile[^/]*$/",
+        "/(^|/)[^/]+\\.Dockerfile$/",
+        "/^\\.github/(workflows|actions)/.+\\.ya?ml$/",
+        "/(^|/)versions\\.json$/"
+      ],
+      "matchStrings": [
+        "ARG BUN_VERSION=(?<currentValue>\\d+\\.\\d+\\.\\d+)",
+        "oven/bun:(?<currentValue>\\d+\\.\\d+\\.\\d+)",
+        "BUN_VERSION:\\s*[\"']?(?<currentValue>\\d+\\.\\d+\\.\\d+)",
+        "bun-version:\\s*[\"']?(?<currentValue>\\d+\\.\\d+\\.\\d+)",
+        "\"bun\":\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "bun",
+      "datasourceTemplate": "npm"
+    }
+  ]
+}

@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Started by the audit and AI fix workflows: their pushes use GITHUB_TOKEN and don't trigger CI.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -37,13 +39,15 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - run: cargo build --locked --release
 
   extension:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal --component clippy --target wasm32-wasip2 && rustup default stable
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-wasip2 && rustup default stable
+      - run: cargo fmt --check
       - run: cargo clippy --locked --target wasm32-wasip2 -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked --release --target wasm32-wasip2
