@@ -8,7 +8,7 @@ repositories the same way. Rust repositories use `cargo audit` where the others 
 | Renovate | `renovate.json` | Update PRs. Minor, patch, pin, digest, lockfile maintenance and security updates merge automatically once every check is green. Majors and 0.x updates wait for you. New releases wait 3 days; security updates don't wait. |
 | CI gate | the CI workflow in `.github/workflows` | `--locked` builds, rustfmt, clippy with `-D warnings`, tests and release builds of the extension and the server. Its green checks are the condition for every automerge. |
 | Audit | `.github/workflows/audit.yml`, `.github/scripts/cargo-audit.sh` | Checks every `Cargo.lock` against the RustSec advisory database. On PRs: fails when the change adds vulnerabilities rated high or critical. On the default branch: fails on any such vulnerability. Daily: runs `cargo update` for the vulnerable crates and opens a PR from `audit/cargo-audit-fix`. |
-| AI fix | `.github/workflows/ai-fix.yml` | When CI fails on a `renovate/*` or `audit/*` branch, Claude fixes the code on that branch, labels the PR `ai-fix` and starts CI again. |
+| AI fix | `.github/workflows/ai-fix.yml` | When CI fails on a `renovate/*` or `audit/*` branch, Claude fixes the code in a read-only job. A separate job checks the patch (no workflow, hook or config files, no binaries), pushes it to the branch, labels the PR `ai-fix` and starts CI again. |
 | Toolchain | the `Install Rust` steps in `.github/workflows` | Every run installs the current stable Rust with rustup, plus the `wasm32-wasip2` target for the extension. There is no pinned version, so Renovate doesn't update it. |
 
 ## One-time setup per repository

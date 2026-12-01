@@ -238,8 +238,9 @@ fix() {
     return 1
   fi
 
-  git add -u
-  git -c user.name="$bot_name" -c user.email="$bot_email" commit --quiet \
+  # Only lockfiles; hooks off, since nothing from the repository should run here.
+  git add -u -- ':(glob)**/Cargo.lock'
+  git -c core.hooksPath=/dev/null -c user.name="$bot_name" -c user.email="$bot_email" commit --quiet \
     -m "fix(deps): update vulnerable crates" \
     -m "Fixes $(count "$fixed") advisories at or above $level (cargo audit)."
 
