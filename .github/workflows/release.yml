@@ -1,18 +1,100 @@
 name: Release
 
 on:
+  # The way to release: Actions → Release → Run workflow with the new version. It writes the version
+  # into the manifests and lock files (.github/scripts/release-version.sh), commits that to main,
+  # tags the commit v<version>, builds the server and publishes the release.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: New version, x.y.z without the v (e.g. 0.1.1)
+        required: true
+        type: string
+  # A tag pushed by hand, or a release created in the web UI, is only published when the files in
+  # the tagged commit already carry its version. Otherwise the run fails and nothing is attached.
   push:
     tags: ["v*"]
-  # Prove the cross builds on pull requests that change this workflow; nothing is published.
+  # Prove the cross builds on pull requests that change the release; nothing is published.
   pull_request:
-    paths: [.github/workflows/release.yml]
+    paths: [.github/workflows/release.yml, .github/scripts/release-version.sh]
 
 permissions:
   contents: read
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      # Push the version commit and the tag; start CI on it (GITHUB_TOKEN pushes don't trigger it).
+      contents: write
+      actions: write
+    outputs:
+      ref: ${{ steps.release.outputs.ref }}
+      tag: ${{ steps.release.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Releases are cut from main, whatever branch the run was started on.
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.repository.default_branch || '' }}
+          fetch-depth: 0
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - id: release
+        name: Set or check the version
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            workflow_dispatch)
+              if ! [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "::error::Not a version of the form x.y.z: $VERSION"
+                exit 1
+              fi
+              tag="v$VERSION"
+              if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+                echo "::error::Tag $tag exists already"
+                exit 1
+              fi
+              old=$(.github/scripts/release-version.sh get)
+              # Highest first: the new version has to sort above the current one
+              if [ "$(printf '%s\n%s\n' "$old" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ] || [ "$old" = "$VERSION" ]; then
+                echo "::error::$VERSION is not higher than the current version $old"
+                exit 1
+              fi
+              .github/scripts/release-version.sh set "$VERSION"
+              # The lock files still match their manifests
+              cargo metadata --locked --format-version 1 >/dev/null
+              cargo metadata --locked --format-version 1 --manifest-path server/Cargo.toml >/dev/null
+              git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit --quiet -am "Release $tag"
+              git tag "$tag"
+              # Both or neither; no force, so a main that moved in the meantime fails the run
+              git push --atomic origin "HEAD:refs/heads/$DEFAULT_BRANCH" "refs/tags/$tag"
+              gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH"
+              echo "ref=$tag" >> "$GITHUB_OUTPUT"
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              ;;
+            push)
+              version=$(.github/scripts/release-version.sh get)
+              if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+                echo "::error::Tag $GITHUB_REF_NAME, but the files say $version. Release with Actions → Release → Run workflow instead, it sets the version."
+                exit 1
+              fi
+              echo "ref=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+              echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              .github/scripts/release-version.sh get
+              echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
   build:
     name: build (${{ matrix.target }})
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -32,6 +114,8 @@ jobs:
       CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
       - name: Build
@@ -50,8 +134,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    if: needs.prepare.outputs.tag != ''
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -63,13 +147,14 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         # A release created in the web UI (which also creates the tag) gets the binaries attached and
-        # keeps its title and notes; a bare tag push creates the release. Any other error fails.
+        # keeps its title and notes; otherwise the release is created here. Any other error fails.
         run: |
-          if err=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName 2>&1 >/dev/null); then
-            gh release upload "$GITHUB_REF_NAME" dist/*.gz --repo "$GITHUB_REPOSITORY" --clobber
+          if err=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName 2>&1 >/dev/null); then
+            gh release upload "$TAG" dist/*.gz --repo "$GITHUB_REPOSITORY" --clobber
           elif [ "$err" = "release not found" ]; then
-            gh release create "$GITHUB_REF_NAME" dist/*.gz --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+            gh release create "$TAG" dist/*.gz --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes
           else
             echo "$err" >&2
             exit 1

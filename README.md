@@ -209,6 +209,14 @@ from `TSGO_WATCH_TEST_TSC`. Without it they are skipped, unless `CI` is set.
 
 The extension (repository root) builds with `cargo build --release --target wasm32-wasip2`.
 
+## Releasing
+
+Run **Actions → Release → Run workflow** with the new version (`x.y.z`, higher than the current
+one). The workflow writes it into `extension.toml`, both `Cargo.toml` files and both `Cargo.lock`
+files, commits that to `main`, tags the commit `v<version>`, builds the helper for every platform
+and publishes the release. A tag pushed by hand is only released when the files already carry its
+version. `.github/scripts/release-version.sh get` prints the current version.
+
 ## License
 
 MIT
