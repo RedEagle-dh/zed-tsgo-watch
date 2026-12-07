@@ -1,6 +1,6 @@
 [package]
 name = "tsgo-watch-lsp"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Language server that reports TypeScript 7 diagnostics for every file of a workspace"
 license = "MIT"
