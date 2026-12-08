@@ -3,28 +3,46 @@
   "description": "Shared maintenance standard, identical in every repository. See .github/MAINTENANCE.md and change all repositories together.",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigestsToSemver"],
   "timezone": "Europe/Berlin",
+  "schedule": ["* 0-5 * * 1"],
+  "automergeSchedule": ["* 8-16 * * 1-4"],
+  "rebaseWhen": "conflicted",
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
   "platformAutomerge": false,
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
+    "description": "Security fixes skip the weekly schedule and the groups and merge at any time.",
+    "groupName": null,
+    "schedule": ["at any time"],
+    "automergeSchedule": ["at any time"],
     "automerge": true
   },
   "lockFileMaintenance": {
     "enabled": true,
-    "automerge": true
+    "automerge": true,
+    "schedule": ["* 0-5 1 * *"]
   },
   "packageRules": [
     {
-      "description": "Automerge minor, patch, pin and digest updates from 1.0 on once every check is green. Majors stay separate PRs without automerge.",
+      "description": "One weekly PR for every minor, patch, pin and digest update from 1.0 on (GitHub Actions included). It automerges once every check is green.",
       "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
       "matchCurrentVersion": "!/^0/",
+      "groupName": "non-major dependencies",
+      "groupSlug": "non-major",
       "automerge": true
+    },
+    {
+      "description": "Updates below 1.0 can break things: one weekly PR, merged by hand. Majors stay separate PRs without automerge.",
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
+      "matchCurrentVersion": "/^0/",
+      "groupName": "0.x dependencies",
+      "groupSlug": "zero-x"
     },
     {
       "description": "One PR for Bun everywhere: packageManager, Dockerfiles, workflows, versions.json and its types.",
       "matchDepNames": ["bun", "@types/bun"],
-      "groupName": "bun"
+      "groupName": "bun",
+      "groupSlug": "bun"
     },
     {
       "description": "Bun images are updated through the custom manager below, together with the other Bun pins.",

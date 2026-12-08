@@ -8,6 +8,7 @@
 #   cargo-audit.sh gate   With BASE_SHA or BASE_REF: fail only when vulnerabilities at or above
 #                         AUDIT_LEVEL are new compared with the Cargo.lock files of that base.
 #                         Without a base: fail on any vulnerability at or above AUDIT_LEVEL.
+#                         Runs as a step in the CI workflow.
 #   cargo-audit.sh fix    Run `cargo update --package <crate>` for every vulnerable crate on
 #                         FIX_BRANCH (reset to the default branch), push it, open or update its
 #                         PR and start CI_WORKFLOWS on it.
@@ -15,7 +16,8 @@
 # Environment:
 #   AUDIT_LEVEL     low | medium | high | critical (default: high), from the advisory's CVSS
 #                   score. Advisories without a CVSS score count at every level.
-#   AUDIT_IGNORE    space-separated advisory IDs to ignore, e.g. "RUSTSEC-2024-0001"
+#   AUDIT_IGNORE    space-separated advisory IDs to ignore, e.g. "RUSTSEC-2024-0001", in
+#                   addition to the IDs in .github/audit-ignore (one per line, # comments)
 #   BASE_SHA        gate: commit to compare with
 #   BASE_REF        gate: branch to compare with when BASE_SHA is empty
 #   DEFAULT_BRANCH  fix: base branch of the PR
@@ -30,7 +32,12 @@ level=${AUDIT_LEVEL:-high}
 summary=${GITHUB_STEP_SUMMARY:-/dev/stderr}
 # Yanked crates are only warnings; skipping the check saves a crates.io index lookup.
 audit_args=(--no-yanked --color never)
-for id in ${AUDIT_IGNORE:-}; do
+# Advisories without a fix yet. The file is the place for them: CI and the daily job both read it.
+ignore_ids=${AUDIT_IGNORE:-}
+if [[ -f .github/audit-ignore ]]; then
+  ignore_ids+=" $(sed 's/#.*//' .github/audit-ignore | tr -s '[:space:]' ' ')"
+fi
+for id in $ignore_ids; do
   audit_args+=(--ignore "$id")
 done
 rank='def rank: {"none": 0, "low": 1, "medium": 2, "moderate": 2, "high": 3, "critical": 4, "unrated": 5}[.] // 0;'
@@ -123,8 +130,11 @@ gate() {
 
   base=${BASE_SHA:-}
   if [[ -z $base && -n ${BASE_REF:-} ]]; then
-    git fetch --no-tags --depth=1 origin "$BASE_REF"
-    base=$(git rev-parse FETCH_HEAD)
+    # A checkout with full history already has it (and may have no credentials left to fetch).
+    if ! base=$(git rev-parse --verify --quiet "refs/remotes/origin/$BASE_REF^{commit}"); then
+      git fetch --no-tags --depth=1 origin "$BASE_REF"
+      base=$(git rev-parse FETCH_HEAD)
+    fi
   fi
 
   if [[ -z $base ]]; then
