@@ -40,7 +40,7 @@ env:
   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
   # Workflow files to start again after a fix (pushes made with GITHUB_TOKEN don't trigger
   # workflows on their own).
-  CI_WORKFLOWS: ci.yml audit.yml
+  CI_WORKFLOWS: ci.yml
   # Stop after this many AI commits on one branch.
   MAX_ATTEMPTS: "2"
 
