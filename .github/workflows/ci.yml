@@ -4,7 +4,6 @@ on:
   pull_request:
   push:
     branches: [main]
-  # Started by the audit and AI fix workflows: their pushes use GITHUB_TOKEN and don't trigger CI.
   workflow_dispatch:
 
 permissions:
@@ -53,7 +52,7 @@ jobs:
       - run: cargo build --locked --release --target wasm32-wasip2
       # Audit gate from the maintenance standard (.github/MAINTENANCE.md): fails when this change
       # adds advisories rated high or critical. A step, not a job of its own, because GitHub bills
-      # every job for at least a full minute. The daily audit workflow covers the default branch.
+      # every job for at least a full minute. The nightly job covers the default branch.
       # Prebuilt binary; its version comes with this action's version.
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         if: ${{ !cancelled() && github.event_name != 'push' }}
@@ -64,5 +63,5 @@ jobs:
         run: .github/scripts/cargo-audit.sh gate
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          # Started by hand on another branch (e.g. by the audit fix): compare with the default branch.
+          # Started by hand on another branch: compare with the default branch.
           BASE_REF: ${{ github.event_name == 'workflow_dispatch' && github.event.repository.default_branch || '' }}
