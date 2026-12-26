@@ -9,9 +9,6 @@
 #                         AUDIT_LEVEL are new compared with the Cargo.lock files of that base.
 #                         Without a base: fail on any vulnerability at or above AUDIT_LEVEL.
 #                         Runs as a step in the CI workflow.
-#   cargo-audit.sh fix    Run `cargo update --package <crate>` for every vulnerable crate on
-#                         FIX_BRANCH (reset to the default branch), push it, open or update its
-#                         PR and start CI_WORKFLOWS on it.
 #
 # Environment:
 #   AUDIT_LEVEL     low | medium | high | critical (default: high), from the advisory's CVSS
@@ -20,11 +17,6 @@
 #                   addition to the IDs in .github/audit-ignore (one per line, # comments)
 #   BASE_SHA        gate: commit to compare with
 #   BASE_REF        gate: branch to compare with when BASE_SHA is empty
-#   DEFAULT_BRANCH  fix: base branch of the PR
-#   FIX_BRANCH      fix: branch for the fix (default: audit/cargo-audit-fix)
-#   CI_WORKFLOWS    fix: workflow files to start on FIX_BRANCH. Pushes made with
-#                   GITHUB_TOKEN don't trigger workflows, so the job starts them itself.
-#   GH_TOKEN        fix: token for gh (contents, pull-requests and actions: write)
 set -euo pipefail
 export LC_ALL=C
 
@@ -32,7 +24,7 @@ level=${AUDIT_LEVEL:-high}
 summary=${GITHUB_STEP_SUMMARY:-/dev/stderr}
 # Yanked crates are only warnings; skipping the check saves a crates.io index lookup.
 audit_args=(--no-yanked --color never)
-# Advisories without a fix yet. The file is the place for them: CI and the daily job both read it.
+# Advisories without a fix yet. The file is the place for them: CI and the nightly job both read it.
 ignore_ids=${AUDIT_IGNORE:-}
 if [[ -f .github/audit-ignore ]]; then
   ignore_ids+=" $(sed 's/#.*//' .github/audit-ignore | tr -s '[:space:]' ' ')"
@@ -91,16 +83,6 @@ advisories() {
       | select((.severity | rank) >= ($level | rank))
       | [$file, .advisory.id, .package.name, .severity, (.advisory.title | gsub("[\t\n]"; " "))] | @tsv' <<<"$json"
   done | sort -u
-}
-
-# name@version of every crate with a vulnerability at or above $level in the lockfile $1.
-vulnerable_crates() {
-  local json
-  json=$(report "$1") || return
-  jq -r --arg level "$level" "$rank"'
-    .vulnerabilities.list[]
-    | select((.severity | rank) >= ($level | rank))
-    | "\(.package.name)@\(.package.version)"' <<<"$json" | sort -u
 }
 
 # Markdown table from advisories() lines on stdin.
@@ -184,124 +166,10 @@ gate() {
   return 1
 }
 
-fix() {
-  : "${DEFAULT_BRANCH:?DEFAULT_BRANCH is required}" "${GH_TOKEN:?GH_TOKEN is required}"
-  local branch=${FIX_BRANCH:-audit/cargo-audit-fix}
-  local before after fixed authors pr body remote="" file crate crates manifest
-  local -a files
-  local bot_name="github-actions[bot]"
-  local bot_email="41898282+github-actions[bot]@users.noreply.github.com"
-
-  mapfile -t files < <(lockfiles)
-  if [[ ${#files[@]} -eq 0 ]]; then
-    echo "::error::No Cargo.lock in the repository, nothing to audit"
-    return 1
-  fi
-  before=$(advisories . "${files[@]}")
-  if [[ -z $before ]]; then
-    echo "cargo audit: no advisories at or above $level on $DEFAULT_BRANCH." >>"$summary"
-    return 0
-  fi
-
-  # Leave the branch alone once someone else (the AI fix or a person) committed to it.
-  if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-    git fetch --no-tags origin "$DEFAULT_BRANCH" "$branch"
-    remote="refs/remotes/origin/$branch"
-    authors=$(git log --format='%an' "origin/$DEFAULT_BRANCH..$remote" | sort -u)
-    if [[ -n $authors && $authors != "$bot_name" ]]; then
-      echo "::warning::$branch has commits by other authors ($(tr '\n' ' ' <<<"$authors")); leaving it as it is"
-      echo "cargo audit: $branch has commits by other authors, not overwritten. Merge or close its PR first." >>"$summary"
-      return 0
-    fi
-  fi
-
-  git switch -C "$branch"
-  for file in "${files[@]}"; do
-    manifest=$(dirname "$file")/Cargo.toml
-    crates=$(vulnerable_crates "$file")
-    for crate in $crates; do
-      # Semver-compatible only: the newest version that the requirements in Cargo.toml allow.
-      cargo update --manifest-path "$manifest" --package "$crate" ||
-        echo "::warning::cargo update could not update $crate in $file"
-    done
-  done
-
-  after=$(advisories . "${files[@]}")
-  fixed=$(comm -23 <(printf '%s\n' "$before") <(printf '%s\n' "$after" | sed '/^$/d'))
-
-  if [[ -z $fixed ]]; then
-    git checkout --quiet -- .
-    {
-      echo "### cargo audit: nothing to fix within the version requirements in Cargo.toml"
-      echo
-      table <<<"$before"
-      echo
-      echo "Solutions and dependency paths (\`cargo audit\`):"
-      echo
-      echo '```'
-      while IFS= read -r file; do
-        cargo audit --no-fetch --file "$file" "${audit_args[@]}" 2>&1 || true
-      done < <(cut -f1 <<<"$before" | sort -u)
-      echo '```'
-    } >>"$summary"
-    echo "::error::cargo audit found advisories that cargo update can't fix within the version requirements, see the job summary"
-    return 1
-  fi
-
-  # Only lockfiles; hooks off, since nothing from the repository should run here.
-  git add -u -- ':(glob)**/Cargo.lock'
-  git -c core.hooksPath=/dev/null -c user.name="$bot_name" -c user.email="$bot_email" commit --quiet \
-    -m "fix(deps): update vulnerable crates" \
-    -m "Fixes $(count "$fixed") advisories at or above $level (cargo audit)."
-
-  if [[ -n $remote ]] &&
-    [[ $(git rev-parse "HEAD^{tree}") == $(git rev-parse "$remote^{tree}") ]] &&
-    git merge-base --is-ancestor "origin/$DEFAULT_BRANCH" "$remote"; then
-    echo "cargo audit: $branch is already up to date." >>"$summary"
-    return 0
-  fi
-  git push --force origin "$branch"
-
-  body=$(mktemp)
-  {
-    echo "\`cargo update\` raised vulnerable crates to the newest version that the requirements in Cargo.toml allow."
-    echo
-    echo "### Fixed ($(count "$fixed"))"
-    echo
-    table <<<"$fixed"
-    if [[ -n $after ]]; then
-      echo
-      echo "### Still open ($(count "$after")), needs a change to the version requirements"
-      echo
-      table <<<"$after"
-    fi
-    echo
-    echo "Opened by the daily audit workflow. If CI fails, the AI fix workflow tries to repair the branch. Merge this PR yourself after review."
-  } >"$body"
-
-  pr=$(gh pr list --head "$branch" --base "$DEFAULT_BRANCH" --state open --json number --jq '.[0].number // empty')
-  if [[ -n $pr ]]; then
-    gh pr edit "$pr" --body-file "$body"
-  else
-    gh pr create --head "$branch" --base "$DEFAULT_BRANCH" \
-      --title "fix(deps): fix vulnerable dependencies (cargo audit)" --body-file "$body"
-  fi
-
-  for workflow in ${CI_WORKFLOWS:-}; do
-    gh workflow run "$workflow" --ref "$branch"
-  done
-  {
-    echo "### cargo audit fix: $(count "$fixed") advisories fixed on \`$branch\`"
-    echo
-    table <<<"$fixed"
-  } >>"$summary"
-}
-
 case ${1:-} in
   gate) gate ;;
-  fix) fix ;;
   *)
-    echo "usage: $0 gate|fix" >&2
+    echo "usage: $0 gate" >&2
     exit 64
     ;;
 esac
