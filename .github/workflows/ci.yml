@@ -31,7 +31,7 @@ jobs:
           node-version: 26
       - name: Install TypeScript 7
         run: |
-          npm install --prefix "$RUNNER_TEMP/ts" typescript@7.0.2
+          npm install --prefix "$RUNNER_TEMP/ts" typescript@7.1.2
           platform=$(node -p "process.platform + '-' + process.arch")
           exe=tsc
           if [ "$RUNNER_OS" = Windows ]; then exe=tsc.exe; fi
@@ -55,7 +55,7 @@ jobs:
       # adds advisories rated high or critical. A step, not a job of its own, because GitHub bills
       # every job for at least a full minute. The daily audit workflow covers the default branch.
       # Prebuilt binary; its version comes with this action's version.
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         if: ${{ !cancelled() && github.event_name != 'push' }}
         with:
           tool: cargo-audit
